@@ -707,6 +707,22 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
     }
   }, [applyLiveUsage, modelPicksRef, syncLiveModel]);
 
+  // Opening a session whose runtime is not up yet can read `/state` before it starts
+  // (`running:false`), and the session_start setStatus events are not replayed to a later
+  // stream: read the displays once the event stream is connected, so extension pickers
+  // and widgets show without a page reload.
+  const refreshExtensionDisplays = useCallback(async (sid: string) => {
+    try {
+      const res = await fetch(agentStatusUrl(sid));
+      if (!res.ok) return;
+      const data = await res.json() as { state?: Parameters<typeof applyExtensionDisplays>[0] | null };
+      if (sessionIdRef.current !== sid || !data.state) return;
+      applyExtensionDisplays(data.state);
+    } catch {
+      // A later connect or state read tries again.
+    }
+  }, [applyExtensionDisplays]);
+
   const rereadAfterRunEnd = (sid: string, showLoading: boolean, includeState: boolean) => (
     loadSessionRef.current(sid, showLoading, includeState) as Promise<SessionLoad>
   );
@@ -1046,21 +1062,30 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
 
   // Show extension displays in a fresh composer before any prompt: ensure the session
   // runtime exists (transient until a prompt lands) and read its extension statuses.
-  // Without this the composer toolbar has no `composer-picker:` pickers until a
-  // message has been sent once.
+  // The probe is cancellation-safe: if its dependencies change while it awaits (the tool
+  // preset or model state settling), the next run retries instead of giving up.
   useEffect(() => {
-    if (!isNew || !newSessionCwd || sessionIdRef.current || extensionProbeRequestedRef.current) return;
-    extensionProbeRequestedRef.current = true;
+    if (!isNew || !newSessionCwd || extensionProbeRequestedRef.current) return;
     let cancelled = false;
     void (async () => {
       try {
         const sid = await ensureNewSession();
-        if (!sid || cancelled || sessionIdRef.current !== sid) return;
-        const state = await sendAgentCommand<AgentStateResponse>(sid, { type: "get_state" });
-        if (cancelled || sessionIdRef.current !== sid) return;
-        applyExtensionDisplays(state);
+        if (!sid || cancelled) return;
+        for (let attempt = 0; attempt < 4; attempt += 1) {
+          if (cancelled || sessionIdRef.current !== sid) return;
+          const state = await sendAgentCommand<AgentStateResponse>(sid, { type: "get_state" });
+          if (cancelled || sessionIdRef.current !== sid) return;
+          const hasDisplays = Boolean(
+            state?.extensionStatuses?.length || state?.extensionWidgets?.length
+            || state?.extensionFooter || state?.extensionHeader,
+          );
+          if (hasDisplays) applyExtensionDisplays(state);
+          if (hasDisplays || attempt === 3) break;
+          await new Promise((resolve) => setTimeout(resolve, 250));
+        }
+        if (!cancelled) extensionProbeRequestedRef.current = true;
       } catch {
-        // The picker stays absent; the composer still works without it.
+        // Leave the ref unset so the next render's run retries.
       }
     })();
     return () => { cancelled = true; };
@@ -1553,7 +1578,11 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
         // Opening the stream is what resumes an idle-reaped session, so the
         // mount's state read may have found no runtime: no usage to show, and
         // not the model pi fell back to or a saved level the file shows as auto.
-        if (sessionIdRef.current) void refreshContextUsage(sessionIdRef.current, { model: true });
+        if (sessionIdRef.current) {
+          const connectedSessionId = sessionIdRef.current;
+          void refreshContextUsage(connectedSessionId, { model: true });
+          void refreshExtensionDisplays(connectedSessionId);
+        }
         break;
       }
       case "agent_start":
@@ -1895,7 +1924,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
         removeExtensionDialog(event.id);
         break;
     }
-  }, [addNotice, applyExtensionDisplays, applyLiveUsage, cancelEventStreamGrace, closeEvents, dispatch, extensionUiConnected, handleExtensionUiRequest, loadSession, markPromptLanded, notifyPromptStage, onAgentEnd, onSessionEnded, onSessionForked, onToolEnd, opts.chatInputRef, onStreamOutput, refreshContextUsage, removeExtensionDialog, scheduleEventStreamClose, settleUiStage, syncLiveModel]);
+  }, [addNotice, applyExtensionDisplays, applyLiveUsage, cancelEventStreamGrace, closeEvents, dispatch, extensionUiConnected, handleExtensionUiRequest, loadSession, markPromptLanded, notifyPromptStage, onAgentEnd, onSessionEnded, onSessionForked, onToolEnd, opts.chatInputRef, onStreamOutput, refreshContextUsage, refreshExtensionDisplays, removeExtensionDialog, scheduleEventStreamClose, settleUiStage, syncLiveModel]);
   handleAgentEventRef.current = handleAgentEvent;
 
   const handleSend = useCallback(async (message: string, images?: AttachedImage[]) => {
