@@ -287,3 +287,15 @@ test("a custom header shows its lines, and nothing without any", () => {
   assert.equal(render([""]), "");
   assert.equal(render(["  pi", "v1"]), '<pre class="extension-header"><span>  pi\nv1</span></pre>');
 });
+
+test("composer-picker statuses are excluded from the status line (they feed the composer toolbar)", () => {
+  const statuses = [
+    { key: "composer-picker:workbench", text: JSON.stringify({ value: "coding", options: [{ value: "coding", label: "编程", command: "/workbench coding" }] }) },
+    { key: "plain", text: "hello" },
+  ];
+  assert.equal(formatExtensionStatusLine(statuses), "hello");
+  const html = renderStatusBar({ statuses, onCommand: () => {} });
+  assert.match(html, /hello/);
+  assert.doesNotMatch(html, /composer-picker/);
+  assert.doesNotMatch(html, /workbench/);
+});

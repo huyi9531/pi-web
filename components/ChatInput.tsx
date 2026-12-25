@@ -56,6 +56,8 @@ import { useFontPreferences } from "@/hooks/useFontPreferences";
 import type { ToolPreset } from "@/lib/tool-presets";
 import { SelectorRow } from "./SelectorRow";
 import { ModelSelector, type ModelSelectorOption } from "./ModelSelector";
+import { ComposerPickerButton } from "./ComposerPickerButton";
+import type { ComposerPicker, ComposerPickerOption } from "@/lib/composer-pickers";
 import { showCompletionMenu, subscribeUpwardMenuMaxHeight } from "@/lib/composer-menus";
 import { composerKeyAction } from "@/lib/composer-keys";
 import { pasteIntoComposer } from "@/lib/composer-paste";
@@ -134,6 +136,10 @@ interface Props {
   compactResult?: CompactResultInfo | null;
   toolPreset?: ToolPreset;
   onToolPresetChange?: (preset: ToolPreset) => void;
+  /** Extension pickers (`composer-picker:` statuses): dropdowns in the toolbar / more-controls popup. */
+  composerPickers?: ComposerPicker[];
+  /** Runs a picker option's slash command; falls back to onSend when absent. */
+  onComposerPickerCommand?: (command: string) => void | Promise<void>;
   thinkingLevel?: "auto" | "off" | "minimal" | "low" | "medium" | "high" | "xhigh" | "max";
   /** New session has not committed a thinking level; the button still shows the resolved default. */
   isAutoThinkingSelection?: boolean;
@@ -460,7 +466,7 @@ function paletteCardStyle(active: boolean): React.CSSProperties {
 export const ChatInput = memo(forwardRef<ChatInputHandle, Props>(function ChatInput({
   onSend, onAbort, onSteer, onSideChat, onFollowUp, isStreaming, model, isAutoModelSelection, modelNames, modelList, modelError, missingCwd, onForkMissingCwd, modelScopeWarnings, allModelList, onLoadAllModels, onModelChange, modelSwitching,
   defaultModel, onSetDefaultModel,
-  onCompact, onAbortCompaction, isCompacting, compactError, onDismissCompactError, compactResult, toolPreset, onToolPresetChange,
+  onCompact, onAbortCompaction, isCompacting, compactError, onDismissCompactError, compactResult, composerPickers = [], onComposerPickerCommand, toolPreset, onToolPresetChange,
   thinkingLevel, isAutoThinkingSelection = false, onThinkingLevelChange, availableThinkingLevels, thinkingLevelMap,
   savedDefaultThinkingLevel, onSetDefaultThinkingLevel,
   retryInfo, queuedMessages, inputHistory = [], onRecallQueue,
@@ -1046,6 +1052,17 @@ export const ChatInput = memo(forwardRef<ChatInputHandle, Props>(function ChatIn
     clearInput,
     onSend,
   }), [value, attachedImages, isStreaming, runBuiltinCommand, onSend, clearInput, onAudioUnlock]);
+
+  // A composer-toolbar picker runs its option's slash command like the user typed it:
+  // built-in commands run locally, everything else goes through the composer send path.
+  const selectComposerPickerOption = useCallback((option: ComposerPickerOption) => {
+    const command = option.command;
+    void (async () => {
+      if (await runBuiltinCommand(command)) return;
+      if (onComposerPickerCommand) await onComposerPickerCommand(command);
+      else onSend(command);
+    })();
+  }, [runBuiltinCommand, onComposerPickerCommand, onSend]);
 
   // `/Users/` from the @ menu starts the draft with a slash while that menu goes on inside it.
   const slashQuery = !compact && !atQuery?.folder && value.startsWith("/") && !/\s/.test(value.slice(1))
@@ -2893,6 +2910,16 @@ export const ChatInput = memo(forwardRef<ChatInputHandle, Props>(function ChatIn
                 backdropFilter: "blur(10px)",
               } : null),
             }}>
+            {composerPickers.map((picker) => (
+              <ComposerPickerButton
+                key={picker.id}
+                picker={picker}
+                isMobile={isMobile}
+                controlSize={controlSize}
+                disabled={isStreaming}
+                onSelect={selectComposerPickerOption}
+              />
+            ))}
             {onThinkingLevelChange && (
               <div ref={thinkingDropdownRef} style={{ position: "relative" }}>
                 <button

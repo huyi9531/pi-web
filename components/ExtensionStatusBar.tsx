@@ -4,6 +4,7 @@ import { memo, useEffect, useState } from "react";
 import { useTerminalColumns } from "@/hooks/useTerminalColumns";
 import { isBlankAnsiLine, stripAnsi } from "@/lib/ansi";
 import type { ExtensionStatusItem, ExtensionWidgetItem } from "@/lib/types";
+import { isComposerPickerStatusKey } from "@/lib/composer-pickers";
 import { AnsiText } from "./AnsiText";
 import { ExtensionWidgets } from "./ExtensionWidgets";
 
@@ -32,7 +33,8 @@ export function sanitizeExtensionStatusText(text: string): string {
 }
 
 function sortedStatuses(statuses: ExtensionStatusItem[]): ExtensionStatusItem[] {
-  return [...statuses].sort((a, b) => a.key.localeCompare(b.key));
+  // `composer-picker:` statuses feed the composer toolbar dropdown, not the status line.
+  return statuses.filter((status) => !isComposerPickerStatusKey(status.key)).sort((a, b) => a.key.localeCompare(b.key));
 }
 
 export function formatExtensionStatusLine(statuses: ExtensionStatusItem[]): string {

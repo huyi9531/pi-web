@@ -433,6 +433,9 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
   const executeBashRef = useRef<(command: string, excludeFromContext: boolean) => Promise<void> | undefined>(undefined);
   const handleNavigateRef = useRef<((entryId: string) => Promise<boolean>) | undefined>(undefined);
   const ensuringNewSessionRef = useRef<Promise<string | null> | null>(null);
+  // One early ensure_session per new-session composer so extension-provided composer
+  // pickers (and other extension displays) exist before the first prompt is sent.
+  const extensionProbeRequestedRef = useRef(false);
   // The command list as last loaded, and the get_commands request under way, if
   // any. A bare /mcp reads them to tell whose /mcp it is (handleBuiltinSlashCommand).
   // The generation moves on with every request and every clear, and only a request
@@ -1040,6 +1043,28 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
       ensuringNewSessionRef.current = null;
     }
   }, [applyNewSessionStartState, isNew, newSessionCwd, toolPreset, newSessionModelOverrideRef, setPendingModel, thinkingLevelOverrideRef]);
+
+  // Show extension displays in a fresh composer before any prompt: ensure the session
+  // runtime exists (transient until a prompt lands) and read its extension statuses.
+  // Without this the composer toolbar has no `composer-picker:` pickers until a
+  // message has been sent once.
+  useEffect(() => {
+    if (!isNew || !newSessionCwd || sessionIdRef.current || extensionProbeRequestedRef.current) return;
+    extensionProbeRequestedRef.current = true;
+    let cancelled = false;
+    void (async () => {
+      try {
+        const sid = await ensureNewSession();
+        if (!sid || cancelled || sessionIdRef.current !== sid) return;
+        const state = await sendAgentCommand<AgentStateResponse>(sid, { type: "get_state" });
+        if (cancelled || sessionIdRef.current !== sid) return;
+        applyExtensionDisplays(state);
+      } catch {
+        // The picker stays absent; the composer still works without it.
+      }
+    })();
+    return () => { cancelled = true; };
+  }, [isNew, newSessionCwd, ensureNewSession, applyExtensionDisplays]);
 
   // Opening the System or Tools panel may initialize an otherwise dormant
   // session. This is deliberately a non-prompt command: it creates no message
@@ -2052,6 +2077,27 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
     }
   }, [isNew, newSessionCwd, newSessionModel, session, ensureNewSession, ensureEventsConnected, promoteNewSession, waitForPromptSettlement, addNotice, releaseUnconfirmedSend, cancelEventStreamGrace, closeEvents, composerDraftKey, dispatch, reconcileAgentState, restoreSubmission, editEntryId, setEdit, translate, setPendingModel, onPromptSent]);
 
+  // A composer-toolbar picker's option in a fresh composer: run its slash command against
+  // the ensured runtime without promoting a session or adding a user bubble; the real first
+  // prompt then creates the session with that state already applied. In an existing session
+  // it takes the normal send path (built-in commands are handled by the composer first).
+  const handleComposerPickerCommand = useCallback(async (command: string) => {
+    if (!isNew) {
+      await handleSend(command);
+      return;
+    }
+    const sid = sessionIdRef.current ?? await ensureNewSession();
+    if (!sid) return;
+    try {
+      await sendAgentCommand(sid, { type: "prompt", message: command });
+      const state = await sendAgentCommand<AgentStateResponse>(sid, { type: "get_state" });
+      if (sessionIdRef.current === sid) applyExtensionDisplays(state);
+    } catch (e) {
+      addNotice({ type: "error", message: e instanceof Error ? e.message : String(e) });
+    }
+  }, [isNew, ensureNewSession, handleSend, applyExtensionDisplays, addNotice]);
+
+
   const executeBash = useCallback(async (command: string, excludeFromContext: boolean) => {
     if (bashRunningRef.current) return;
     const inputText = `${excludeFromContext ? "!!" : "!"}${command}`;
@@ -2782,6 +2828,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
     dismissCompactError,
     handleRecallQueue,
     handleBuiltinSlashCommand,
+    handleComposerPickerCommand,
     handleEditContent,
     // Present only while a history edit is pending.
     cancelEdit: editEntryId ? cancelEdit : undefined,

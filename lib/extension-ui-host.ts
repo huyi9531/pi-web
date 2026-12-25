@@ -26,6 +26,7 @@ import {
 } from "./web-plugins";
 import { WEB_CARD_MAX_MESSAGE_CHARS } from "./web-card-shell";
 import { type McpCommandCandidate } from "./mcp-command";
+import { isComposerPickerStatusKey } from "./composer-pickers";
 
 type PendingUiResponse = {
   resolve: (response: ExtensionUiResponse) => void;
@@ -246,7 +247,10 @@ export class ExtensionUiHost {
     this.startGitBranchSource();
     return {
       getGitBranch: (): string | null => this.gitBranchSource?.getGitBranch() ?? null,
-      getExtensionStatuses: (): ReadonlyMap<string, string> => this.extensionStatuses,
+      // `composer-picker:` statuses drive toolbar controls; a custom footer must not print their JSON.
+      getExtensionStatuses: (): ReadonlyMap<string, string> => new Map(
+        Array.from(this.extensionStatuses).filter(([key]) => !isComposerPickerStatusKey(key)),
+      ),
       getAvailableProviderCount: (): number => this.options.availableProviderCount?.() ?? 0,
       onBranchChange: (callback: () => void): (() => void) => {
         this.branchChangeCallbacks.add(callback);

@@ -53,6 +53,7 @@ import { EntryLabelMark } from "./EntryLabel";
 import { MobileMinimap } from "./MobileMinimap";
 import { QuoteSelectionPopover } from "./QuoteSelectionPopover";
 import { ExtensionHeader, ExtensionStatusBar } from "./ExtensionStatusBar";
+import { parseComposerPickers } from "@/lib/composer-pickers";
 import { AnsiText } from "./AnsiText";
 import { CloseIcon } from "./SidebarIcons";
 import { TerminalExtraKeys, useTerminalExtraKeysVisible, useTerminalModifiers } from "./TerminalExtraKeys";
@@ -430,6 +431,7 @@ export function ChatWindow({ session, searchTarget, onSearchTargetHandled, initi
     dismissCompactError,
     handleRecallQueue,
     handleBuiltinSlashCommand,
+    handleComposerPickerCommand,
     handleToolPresetChange, handleThinkingLevelChange, handleSetDefaultModel, handleSetDefaultThinkingLevel, loadSlashCommands, requestArgumentCompletions, loadAllModels,
     loadContext, activeLeafId,
   } = useAgentSession({
@@ -1107,6 +1109,9 @@ export function ChatWindow({ session, searchTarget, onSearchTargetHandled, initi
     ? (modelThinkingLevelMaps[`${displayModelValue.provider}:${displayModelValue.modelId}`] ?? null)
     : null;
 
+  // Extension pickers (`composer-picker:` statuses) rendered in the composer toolbar.
+  const composerPickers = useMemo(() => parseComposerPickers(extensionStatuses), [extensionStatuses]);
+
   // Nothing can be sent without a model: while the providers show, they are the page's one step.
   const chatInputElement = offerProviders ? null : (
     <ChatInput
@@ -1138,6 +1143,8 @@ export function ChatWindow({ session, searchTarget, onSearchTargetHandled, initi
       compactError={compactError}
       onDismissCompactError={dismissCompactError}
       compactResult={compactResult}
+      composerPickers={composerPickers}
+      onComposerPickerCommand={handleComposerPickerCommand}
       toolPreset={toolPreset}
       onToolPresetChange={(session && !isHiddenRelation(session.relation)) || isNew ? handleToolPresetChange : undefined}
       thinkingLevel={thinkingLevel}
