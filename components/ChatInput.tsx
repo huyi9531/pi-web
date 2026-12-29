@@ -40,6 +40,7 @@ import {
 import { isOutsideCwdPathQuery, lastPathSeparator } from "@/lib/at-path";
 import { useDebouncedQuery } from "@/hooks/useDebouncedQuery";
 import { extractHashQuery, filterSessionEntries, HASH_RESULT_LIMIT, type HashQueryMatch } from "@/lib/session-fuzzy";
+import { readListedSessions } from "@/lib/listed-sessions";
 import { canAddSessionReference, referenceTitle, withSessionReferences, type SessionReferenceTarget } from "@/lib/session-reference-target";
 import { formatShortRelativeTime } from "@/lib/i18n/format";
 import { getMarkdownListContinuation, getMarkdownListIndentEdit } from "@/lib/markdown-list-continuation";
@@ -60,6 +61,7 @@ import { ComposerPickerButton } from "./ComposerPickerButton";
 import type { ComposerPicker, ComposerPickerOption } from "@/lib/composer-pickers";
 import { showCompletionMenu, subscribeUpwardMenuMaxHeight } from "@/lib/composer-menus";
 import { composerKeyAction } from "@/lib/composer-keys";
+import { isInterruptKey } from "@/lib/interrupt-key";
 import { pasteIntoComposer } from "@/lib/composer-paste";
 import { builtinCommandFocusEffect, queueDraft, runLockedBuiltinCommand, sendDraft } from "@/lib/composer-send";
 import { useTokenMenu } from "@/hooks/useTokenMenu";
@@ -99,6 +101,8 @@ export { filterModelOptions } from "./ModelSelector";
 interface Props {
   onSend: (message: string, images?: AttachedImage[]) => void;
   onAbort: () => void;
+  /** PageUp and PageDown scroll the transcript above; absent where none shows. */
+  onScrollTranscript?: (direction: "up" | "down") => void;
   onSteer?: (message: string, images?: AttachedImage[]) => void;
   /** Sends the draft to a new side chat instead of the running agent. */
   onSideChat?: (message: string) => void;
@@ -464,7 +468,7 @@ function paletteCardStyle(active: boolean): React.CSSProperties {
 // Memoized: its props hold still while a reply streams or a tool runs, and the
 // chat around it re-renders through both.
 export const ChatInput = memo(forwardRef<ChatInputHandle, Props>(function ChatInput({
-  onSend, onAbort, onSteer, onSideChat, onFollowUp, isStreaming, model, isAutoModelSelection, modelNames, modelList, modelError, missingCwd, onForkMissingCwd, modelScopeWarnings, allModelList, onLoadAllModels, onModelChange, modelSwitching,
+  onSend, onAbort, onScrollTranscript, onSteer, onSideChat, onFollowUp, isStreaming, model, isAutoModelSelection, modelNames, modelList, modelError, missingCwd, onForkMissingCwd, modelScopeWarnings, allModelList, onLoadAllModels, onModelChange, modelSwitching,
   defaultModel, onSetDefaultModel,
   onCompact, onAbortCompaction, isCompacting, compactError, onDismissCompactError, compactResult, composerPickers = [], onComposerPickerCommand, toolPreset, onToolPresetChange,
   thinkingLevel, isAutoThinkingSelection = false, onThinkingLevelChange, availableThinkingLevels, thinkingLevelMap,
@@ -1256,16 +1260,13 @@ export const ChatInput = memo(forwardRef<ChatInputHandle, Props>(function ChatIn
 
   // Load from the token, not the visible rows: a pasted #query needs the
   // catalogue before it can have a match. Esc still dismisses that token.
+  // Each opening takes the sidebar's list as it is then.
   useEffect(() => {
-    if (!hashTokenOpen || hashSessions !== null || hashFetchingRef.current) return;
+    if (!hashTokenOpen || hashFetchingRef.current) return;
     hashFetchingRef.current = true;
     setHashLoading(true);
-    fetch("/api/sessions")
-      .then((res) => {
-        if (!res.ok) throw new Error(`sessions fetch failed: ${res.status}`);
-        return res.json() as Promise<{ sessions?: SessionInfo[] }>;
-      })
-      .then((data) => setHashSessions(data.sessions ?? []))
+    readListedSessions()
+      .then(setHashSessions)
       .catch(() => {
         // Leave the menu empty; the next open retries.
       })
@@ -1273,7 +1274,7 @@ export const ChatInput = memo(forwardRef<ChatInputHandle, Props>(function ChatIn
         hashFetchingRef.current = false;
         setHashLoading(false);
       });
-  }, [hashTokenOpen, hashSessions]);
+  }, [hashTokenOpen]);
 
   const applyHashCompletion = useCallback((session: SessionInfo) => {
     if (!hashQuery) return;
@@ -1577,6 +1578,7 @@ export const ChatInput = memo(forwardRef<ChatInputHandle, Props>(function ChatIn
         altKey: e.altKey,
         ctrlKey: e.ctrlKey,
         metaKey: e.metaKey,
+        isInterrupt: isInterruptKey(nativeEvent),
         isComposing: isComposingRef.current || nativeEvent.isComposing || nativeEvent.keyCode === 229,
       }, {
         now: Date.now(),
@@ -1589,6 +1591,8 @@ export const ChatInput = memo(forwardRef<ChatInputHandle, Props>(function ChatIn
         canSteer: Boolean(onSteer),
         canFollowUp: Boolean(onFollowUp),
         canAbort: Boolean(onAbort),
+        canScrollTranscript: Boolean(onScrollTranscript),
+        draftScrolls: () => Boolean(textarea?.value && textarea.scrollHeight > textarea.clientHeight),
         argumentCompletionOwnsEscape: () => {
           const target = textarea && getArgumentCompletionTarget(textarea.value, textarea.selectionStart);
           const commandHasCompleter = target && onGetArgumentCompletions
@@ -1695,6 +1699,9 @@ export const ChatInput = memo(forwardRef<ChatInputHandle, Props>(function ChatIn
         case "applyHash":
           void applyHashCompletion(hashMatches[action.index]);
           return;
+        case "scrollTranscript":
+          onScrollTranscript?.(action.direction);
+          return;
         case "abort":
           onAbort?.();
           return;
@@ -1706,7 +1713,7 @@ export const ChatInput = memo(forwardRef<ChatInputHandle, Props>(function ChatIn
           return;
       }
     },
-    [isMobile, enterSendMode, isStreaming, onSteer, onFollowUp, onAbort, extensionUiOpen, extensionUiWaiting, argumentCompletions, argumentCompletionIndex, applyArgumentCompletion, onGetArgumentCompletions, slashCommands, invalidateArgumentCompletion, slashMenuOpen, slashQuery, displayedSlashCommands, slashActiveIndex, applySlashCommand, sendQueued, handleSend, getNextSlashIndex, atMenuOpen, atQuery, atMatches, atActiveIndex, applyAtCompletion, hashMenuOpen, hashQuery, hashMatches, hashActiveIndex, applyHashCompletion, historyMenuOpen, inputHistory, historyActiveIndex, applyHistoryInput, value, closeSlashMenu, closeAtMenu, closeHashMenu, setSlashActiveIndex, setAtActiveIndex, setHashActiveIndex]
+    [isMobile, enterSendMode, isStreaming, onSteer, onFollowUp, onAbort, onScrollTranscript, extensionUiOpen, extensionUiWaiting, argumentCompletions, argumentCompletionIndex, applyArgumentCompletion, onGetArgumentCompletions, slashCommands, invalidateArgumentCompletion, slashMenuOpen, slashQuery, displayedSlashCommands, slashActiveIndex, applySlashCommand, sendQueued, handleSend, getNextSlashIndex, atMenuOpen, atQuery, atMatches, atActiveIndex, applyAtCompletion, hashMenuOpen, hashQuery, hashMatches, hashActiveIndex, applyHashCompletion, historyMenuOpen, inputHistory, historyActiveIndex, applyHistoryInput, value, closeSlashMenu, closeAtMenu, closeHashMenu, setSlashActiveIndex, setAtActiveIndex, setHashActiveIndex]
   );
 
   const handleInput = useCallback(() => {

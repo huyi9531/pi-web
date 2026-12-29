@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useBackToClose } from "@/hooks/useBackToClose";
+import { dropPageEntries } from "@/lib/back-entries";
 import { useI18n } from "@/hooks/useI18n";
 import { useIsMobile } from "@/hooks/useIsMobile";
 import { useTheme } from "@/hooks/useTheme";
@@ -17,6 +18,7 @@ import {
 } from "@/hooks/useChatAppearance";
 import { useEnterSendMode, setEnterSendMode } from "@/hooks/useEnterSendMode";
 import { useFilesPlacement, setFilesPlacement } from "@/hooks/useFilesPlacement";
+import { useProcessDetailsPlacement, setProcessDetailsPlacement } from "@/hooks/useProcessDetailsPlacement";
 import { sendAgentCommand } from "@/lib/agent-client";
 import { clearStoredDrafts } from "@/lib/draft-store";
 import type { ProjectTrustStatus, ToolSettingsResponse } from "@/lib/api-types";
@@ -88,6 +90,7 @@ function GeneralSettings({ sessionId, onSessionReloaded, quoteSelectionEnabled, 
   const { width: chatContentWidth, setWidth: setChatContentWidth, fontSize, setFontSize } = useChatAppearance();
   const enterSendMode = useEnterSendMode();
   const filesPlacement = useFilesPlacement();
+  const processDetailsPlacement = useProcessDetailsPlacement();
   const [shellSettings, setShellSettings] = useState<ToolSettingsResponse | null>(null);
   const [shellSaving, setShellSaving] = useState(false);
   const [shellError, setShellError] = useState<string | null>(null);
@@ -396,6 +399,14 @@ function GeneralSettings({ sessionId, onSessionReloaded, quoteSelectionEnabled, 
             />
           </div>
           <div className="settings-chat-option settings-chat-switch-option">
+            <span>{t("settings.processDetailsInPanel")}</span>
+            <ConfigSwitch
+              checked={processDetailsPlacement === "panel"}
+              label={t("settings.processDetailsInPanel")}
+              onChange={(enabled) => setProcessDetailsPlacement(enabled ? "panel" : "inline")}
+            />
+          </div>
+          <div className="settings-chat-option settings-chat-switch-option">
             <span>{t("settings.quoteSelection")}</span>
             <ConfigSwitch
               checked={quoteSelectionEnabled}
@@ -699,15 +710,12 @@ function usePhoneSettingsLevel(isPhone: boolean, openAtHome: boolean) {
   const levelRef = useRef(level);
   levelRef.current = level;
   const pushedRef = useRef(0);
-  // At the level the panel opened at there is no entry of its own to go back over.
-  const [atEntryLevel, setAtEntryLevel] = useState(true);
 
   useEffect(() => {
     if (!isPhone) return;
     const onPopState = () => {
       if (pushedRef.current === 0) return;
       pushedRef.current -= 1;
-      setAtEntryLevel(pushedRef.current === 0);
       setLevel((current) => PHONE_PARENT_LEVEL[current]);
     };
     window.addEventListener("popstate", onPopState);
@@ -718,7 +726,6 @@ function usePhoneSettingsLevel(isPhone: boolean, openAtHome: boolean) {
     if (!isPhone) return;
     window.history.pushState(window.history.state, "");
     pushedRef.current += 1;
-    setAtEntryLevel(false);
     setLevel(next);
   }, [isPhone]);
 
@@ -731,10 +738,10 @@ function usePhoneSettingsLevel(isPhone: boolean, openAtHome: boolean) {
   const dropHistory = useCallback(() => {
     const pushed = pushedRef.current;
     pushedRef.current = 0;
-    if (pushed > 0) window.history.go(-pushed);
+    if (pushed > 0) dropPageEntries(pushed);
   }, []);
 
-  return { level, levelRef, atEntryLevel, enter, goUp, dropHistory };
+  return { level, levelRef, enter, goUp, dropHistory };
 }
 
 export function SettingsPanel({
@@ -792,9 +799,9 @@ export function SettingsPanel({
     dropHistory();
     closeSettings();
   }, [closeSettings, dropHistory, t]);
-  // The system Back where the history has no level left: up to the sections
-  // when the panel opened inside one, as the header's Back, then out of Settings.
-  useBackToClose(isPhone && phone.atEntryLevel, () => {
+  // The system Back: up a level, as the header's Back, then out of Settings.
+  // Held at every level, so the entries under Settings' own ones stay put.
+  useBackToClose(isPhone, () => {
     if (phone.level === "home") onClose();
     else goUpPhoneLevel();
   });

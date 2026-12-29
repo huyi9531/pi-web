@@ -1,8 +1,8 @@
 "use client";
 
 import type { MessageKey } from "@/lib/i18n/types";
-import { LLAMA_CPP_PROVIDER_ID } from "@/lib/provider-listing";
-import { useState, useEffect, useCallback, useId, useMemo, useRef, type ButtonHTMLAttributes, type DragEvent } from "react";
+import { isEnvironmentVariableLabel, LLAMA_CPP_PROVIDER_ID } from "@/lib/provider-listing";
+import { useState, useEffect, useLayoutEffect, useCallback, useId, useMemo, useRef, type ButtonHTMLAttributes, type DragEvent } from "react";
 import { useBackToClose } from "@/hooks/useBackToClose";
 import { useI18n } from "@/hooks/useI18n";
 import type { ModelCatalogPreset, ModelCatalogRecommendation } from "@/lib/model-catalog";
@@ -51,6 +51,7 @@ import {
   type ModelOrderChange,
 } from "./models-config-helpers";
 import { EyeIcon, EyeOffIcon } from "./PasswordIcons";
+import { ChevronIcon } from "./SidebarIcons";
 import {
   ConfigButton,
   ConfigDetail,
@@ -103,6 +104,8 @@ interface ApiKeyProvider {
   displayName: string;
   configured: boolean;
   source?: string;
+  /** What the server's environment has for it, when the key comes from there. */
+  sourceLabel?: string;
   /** auth.json holds a key for it that does not resolve (a failing `!command`). */
   unresolved?: true;
   modelCount: number;
@@ -246,6 +249,10 @@ function TextInput({ value, onChange, placeholder, mono, inputMode }: { value: s
     style={{ ...inputStyle, fontFamily: mono ? "var(--font-mono)" : "inherit" }} />;
 }
 
+/**
+ * An API key, dots until the eye is pressed. The dots are CSS on a text box, never a password box:
+ * password managers take one in Settings for a login form and offer to save the key it holds.
+ */
 function SecretTextInput({
   value,
   onChange,
@@ -277,17 +284,20 @@ function SecretTextInput({
   return (
     <div style={{ position: "relative", width: "100%", ...style }}>
       <input
-        type={visible ? "text" : "password"}
+        type="text"
+        className={visible ? undefined : "config-secret-input"}
         value={value}
         onChange={(e) => onChange(e.target.value)}
         onKeyDown={onKeyDown}
         placeholder={placeholder}
         style={{ ...inputStyle, paddingRight: 34, fontFamily: mono ? "var(--font-mono)" : "inherit" }}
         autoComplete={autoComplete}
+        autoCapitalize="off"
+        autoCorrect="off"
         spellCheck={spellCheck}
         enterKeyHint={enterKeyHint}
       />
-      <button
+      {value && <button
         type="button"
         onClick={() => setVisible((v) => !v)}
          aria-label={visible ? t("i18n.hideDetails") : t("i18n.showDetails")}
@@ -310,7 +320,7 @@ function SecretTextInput({
         }}
       >
         {visible ? <EyeOffIcon size={15} /> : <EyeIcon size={15} />}
-      </button>
+      </button>}
     </div>
   );
 }
@@ -1670,7 +1680,7 @@ function OAuthDetail({ provider, onRefresh, enabledModels, contextSettings }: {
                   size="small"
                   onClick={handleLogout}
                 >
-                   {t("i18n.disconnect")}
+                   {t("i18n.delete")}
                 </ConfigButton>
               )}
             </>
@@ -1799,7 +1809,14 @@ function ApiKeyDetail({ provider, onRefresh, enabledModels, contextSettings }: {
   const [savedOk, setSavedOk] = useState(false);
   const { t } = useI18n();
   const canSave = Boolean(llama ? serverUrl.trim() : apiKey.trim());
-  const hasStoredKey = provider.configured || Boolean(provider.unresolved);
+  const hasKey = provider.configured || Boolean(provider.unresolved);
+  // Delete removes the key in auth.json. One from the server's environment is not there.
+  const hasStoredKey = provider.source === "stored" || Boolean(provider.unresolved);
+  const configuredText = !provider.sourceLabel
+    ? t("i18n.configured")
+    : isEnvironmentVariableLabel(provider.sourceLabel)
+      ? t("models.keyFromEnvironment", { name: provider.sourceLabel })
+      : provider.sourceLabel;
   const statusColor = provider.configured ? "var(--success)" : provider.unresolved ? "var(--danger)" : undefined;
 
   async function handleSave() {
@@ -1853,7 +1870,7 @@ function ApiKeyDetail({ provider, onRefresh, enabledModels, contextSettings }: {
           <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
             <span style={{ width: 7, height: 7, borderRadius: "50%", background: statusColor ?? "var(--border)", display: "inline-block" }} />
             <span style={{ fontSize: 11, color: statusColor ?? "var(--text-dim)" }}>
-               {provider.configured ? t("i18n.configured") : provider.unresolved ? t("models.storedKeyUnresolved") : t("i18n.notConfigured")}
+               {provider.configured ? configuredText : provider.unresolved ? t("models.storedKeyUnresolved") : t("i18n.notConfigured")}
             </span>
           </div>
           {hasStoredKey && (
@@ -1863,7 +1880,7 @@ function ApiKeyDetail({ provider, onRefresh, enabledModels, contextSettings }: {
               onClick={handleRemove}
               disabled={removing}
             >
-               {removing ? t("i18n.removing") : t("i18n.disconnect")}
+               {removing ? t("i18n.removing") : t("i18n.delete")}
             </ConfigButton>
           )}
         </ConfigDetailActions>
@@ -1876,7 +1893,7 @@ function ApiKeyDetail({ provider, onRefresh, enabledModels, contextSettings }: {
             onChange={(event) => setServerUrl(event.target.value)} spellCheck={false} />
         </label>
       )}
-      {!llama && !hasStoredKey && (
+      {!llama && !hasKey && (
         <p style={{ margin: 0, fontSize: 12, color: "var(--text-muted)", lineHeight: 1.5 }}>
           {provider.modelCount === 1
             ? t("models.apiKeyEnableOne", { provider: provider.displayName })
@@ -1893,7 +1910,7 @@ function ApiKeyDetail({ provider, onRefresh, enabledModels, contextSettings }: {
             if (e.key === "Enter") handleSave();
           }}
           enterKeyHint="done"
-          placeholder={llama ? t("models.optionalApiKey") : hasStoredKey ? t("models.replaceApiKey") : "sk-…"}
+          placeholder={llama ? t("models.optionalApiKey") : hasKey ? t("models.replaceApiKey") : "sk-…"}
           style={{ flex: 1 }}
           autoComplete="off"
           spellCheck={false}
@@ -2148,6 +2165,8 @@ export function ModelsConfig({ onClose, embedded = false, cwd = null, initialTar
    */
   const [modelSelection, setModelSelection] = useState<{ providerName: string; indices: Set<number> } | null>(null);
   const selectionAnchorRef = useRef<number | null>(null);
+  /** Custom providers whose models are listed; the others show how many they have (#2389). */
+  const [openProviders, setOpenProviders] = useState<ReadonlySet<string>>(() => new Set());
   /** Receives the focus a removed Select button cannot keep, so Escape still reaches the panel. */
   const selectAllModelsRef = useRef<HTMLButtonElement | null>(null);
   const selectingProviderRef = useRef<string | null>(null);
@@ -2200,6 +2219,13 @@ export function ModelsConfig({ onClose, embedded = false, cwd = null, initialTar
 
   useEffect(() => {
     if (selection) setLastSettingsSelection("models", JSON.stringify(selection));
+  }, [selection]);
+
+  // Opening a provider or one of its models lists its models. Nothing folds by
+  // itself: the rows below would move up under the pointer.
+  useLayoutEffect(() => {
+    const name = selection?.type === "provider" ? selection.name : selection?.type === "model" ? selection.providerName : null;
+    if (name !== null) setOpenProviders((prev) => prev.has(name) ? prev : new Set(prev).add(name));
   }, [selection]);
 
   // A provider name typed but not applied is part of the draft, as Save writes it.
@@ -2290,6 +2316,8 @@ export function ModelsConfig({ onClose, embedded = false, cwd = null, initialTar
     if (!next) return null;
     setConfig(next);
     setProviderNameDraft(null);
+    // Save can rename a provider that is open but no longer selected.
+    setOpenProviders((prev) => prev.has(oldName) ? new Set(prev).add(newName) : prev);
     setSelection((prev) => {
       if (!prev) return prev;
       if (prev.type === "provider" && prev.name === oldName) return { type: "provider", name: newName };
@@ -2462,6 +2490,16 @@ export function ModelsConfig({ onClose, embedded = false, cwd = null, initialTar
     draggedModelRef.current = null;
     setModelDrop(null);
   }, []);
+
+  const toggleProviderModels = (providerName: string) => {
+    // Its rows and their footer go, so a selection there could be neither seen nor deleted.
+    if (modelSelection?.providerName === providerName) exitModelSelection();
+    setOpenProviders((prev) => {
+      const next = new Set(prev);
+      if (!next.delete(providerName)) next.add(providerName);
+      return next;
+    });
+  };
 
   const toggleSelectedModel = (providerName: string, index: number, shiftKey: boolean) => {
     if (!modelSelection || modelSelection.providerName !== providerName) return;
@@ -2698,28 +2736,34 @@ export function ModelsConfig({ onClose, embedded = false, cwd = null, initialTar
                 const models = pData.models ?? [];
                 const selecting = modelSelection?.providerName === pName;
                 const selectedCount = selecting ? modelSelection.indices.size : 0;
+                const isOpen = openProviders.has(pName);
+                const label = customProviderLabel(pName, pData);
                 return (
                   <div key={pName} style={{ marginBottom: 2 }}>
-                    {/* Provider row */}
-                    <ConfigSidebarItem
-                      onClick={() => setSelection({ type: "provider", name: pName })}
-                      active={isProviderSelected}
-                    >
-                      <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" style={{ color: "var(--text-dim)", flexShrink: 0 }}>
-                        <rect x="4" y="4" width="16" height="16" rx="2" /><rect x="9" y="9" width="6" height="6" />
-                        <line x1="9" y1="1" x2="9" y2="4" /><line x1="15" y1="1" x2="15" y2="4" />
-                        <line x1="9" y1="20" x2="9" y2="23" /><line x1="15" y1="20" x2="15" y2="23" />
-                        <line x1="20" y1="9" x2="23" y2="9" /><line x1="20" y1="14" x2="23" y2="14" />
-                        <line x1="1" y1="9" x2="4" y2="9" /><line x1="1" y1="14" x2="4" y2="14" />
-                      </svg>
-                      <ConfigSidebarText className="is-grow">
-                        {customProviderLabel(pName, pData)}
-                      </ConfigSidebarText>
-                      {scopeBadge(pName)}
-                    </ConfigSidebarItem>
+                    {/* Provider row: the chevron only folds, the row opens the provider and lists its models. */}
+                    <div className="models-sidebar-provider">
+                      <button
+                        type="button"
+                        className="models-sidebar-provider-toggle"
+                        aria-expanded={isOpen}
+                        aria-label={`${t(isOpen ? "i18n.collapse" : "i18n.expand")}: ${label}`}
+                        title={t(isOpen ? "i18n.collapse" : "i18n.expand")}
+                        onClick={() => toggleProviderModels(pName)}
+                      >
+                        <ChevronIcon size={12} strokeWidth={3} className={`session-tree-chevron${isOpen ? " is-open" : ""}`} />
+                      </button>
+                      <ConfigSidebarItem
+                        onClick={() => setSelection({ type: "provider", name: pName })}
+                        active={isProviderSelected}
+                        className="models-sidebar-provider-item"
+                      >
+                        <ConfigSidebarText className="is-grow">{label}</ConfigSidebarText>
+                        {scopeBadge(pName) ?? (!isOpen && <span className="models-sidebar-badge">{models.length}</span>)}
+                      </ConfigSidebarItem>
+                    </div>
 
                     {/* Model rows */}
-                    {models.map((m, i) => {
+                    {isOpen && models.map((m, i) => {
                       const isModelSelected = selection?.type === "model" && selection.providerName === pName && selection.index === i;
                       const isChecked = selecting && modelSelection.indices.has(i);
                       let modelKey = modelKeysRef.current.get(m);
@@ -2779,7 +2823,7 @@ export function ModelsConfig({ onClose, embedded = false, cwd = null, initialTar
                     })}
 
                     {/* Keyed apart, so the Select button unmounts instead of becoming Delete and keeping the focus. */}
-                    {selecting ? (
+                    {!isOpen ? null : selecting ? (
                       <div key="selecting" className="models-sidebar-model-footer models-sidebar-selection-footer">
                         <button
                           type="button"
